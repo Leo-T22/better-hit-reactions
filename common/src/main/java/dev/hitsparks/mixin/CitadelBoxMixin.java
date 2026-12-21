@@ -2,6 +2,7 @@ package dev.hitsparks.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.hitsparks.CitadelRig;
+import dev.hitsparks.Recoil;
 import it.unimi.dsi.fastutil.objects.ObjectList;
 import net.minecraft.client.model.geom.ModelPart;
 import org.spongepowered.asm.mixin.Mixin;
@@ -12,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
-@Mixin(targets = "com.github.alexthe666.alexsmobs.citadel.client.model.AdvancedModelBox", remap = false)
+@Mixin(targets = "com.github.alexthe666.citadel.client.model.AdvancedModelBox", remap = false)
 abstract class CitadelBoxMixin implements CitadelRig.Box {
     @Shadow public String boxName;
     @Shadow public ObjectList<?> childModels;
@@ -30,6 +31,6 @@ abstract class CitadelBoxMixin implements CitadelRig.Box {
 
     @Inject(method = "translateAndRotate", at = @At("HEAD"))
     private void hitsparks$offset(PoseStack stack, CallbackInfo ci) {
-        CitadelRig.draw(this, stack);
+        Recoil.draw(this, stack);
     }
 }

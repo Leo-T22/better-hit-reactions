@@ -1,11 +1,16 @@
 package dev.hitsparks.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.hitsparks.Recoil;
-import net.minecraft.client.renderer.SubmitNodeCollector;
+import dev.hitsparks.Strike;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
-import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -13,18 +18,33 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(LivingEntityRenderer.class)
 abstract class ImpactRendererMixin {
-    @Inject(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
-            at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;pushPose()V", ordinal = 0, shift = At.Shift.AFTER))
-    private void hitsparks$rock(LivingEntityRenderState state, PoseStack pose, SubmitNodeCollector nodes,
-                               CameraRenderState camera, CallbackInfo ci) {
-        Recoil.rock(((LivingEntityRenderer<?, ?, ?>)(Object)this).getModel(), state, pose);
+    private static final String RENDER = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V";
+
+    @Inject(method = RENDER, at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;pushPose()V", ordinal = 0, shift = At.Shift.AFTER))
+    private void hitsparks$rock(LivingEntity entity, float yaw, float partial, PoseStack pose, MultiBufferSource buffers,
+                                int light, CallbackInfo ci, @Share("reaction") LocalRef<Recoil> reaction) {
+        if (!Strike.supports(entity) || entity.deathTime != 0) return;
+        Strike hit = Strike.current(entity);
+        if (hit == null) return;
+        var model = ((LivingEntityRenderer<?, ?>)(Object)this).getModel();
+        reaction.set(Recoil.begin(model, pose, hit, entity.tickCount - hit.tick() + partial,
+                Mth.rotLerp(partial, entity.yBodyRotO, entity.yBodyRot), entity.getBbHeight(), entity.getBbWidth()));
     }
 
-    // Layer submission needs the same pose as the deferred model draw (e.g. held items).
-    @Inject(method = "submit(Lnet/minecraft/client/renderer/entity/state/LivingEntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/model/EntityModel;setupAnim(Ljava/lang/Object;)V", shift = At.Shift.AFTER))
-    private void hitsparks$layers(LivingEntityRenderState state, PoseStack pose, SubmitNodeCollector nodes,
-                                  CameraRenderState camera, CallbackInfo ci) {
-        Recoil.apply(((LivingEntityRenderer<?, ?, ?>)(Object)this).getModel(), state);
+    @Inject(method = RENDER, at = @At(value = "INVOKE", target = "Lnet/minecraft/client/model/EntityModel;setupAnim(Lnet/minecraft/world/entity/Entity;FFFFF)V", shift = At.Shift.AFTER))
+    private void hitsparks$apply(CallbackInfo ci, @Share("reaction") LocalRef<Recoil> reaction) {
+        if (reaction.get() != null) reaction.get().apply();
+    }
+
+    // Nested entity renders get an independent set of offsets, even on early return.
+    @WrapMethod(method = RENDER)
+    private void hitsparks$scope(LivingEntity entity, float yaw, float partial, PoseStack pose,
+                                MultiBufferSource buffers, int light, Operation<Void> original) {
+        Recoil previous = Recoil.swap(null);
+        try {
+            original.call(entity, yaw, partial, pose, buffers, light);
+        } finally {
+            Recoil.swap(previous);
+        }
     }
 }

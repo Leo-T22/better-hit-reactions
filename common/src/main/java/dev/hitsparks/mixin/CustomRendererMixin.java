@@ -3,63 +3,57 @@ package dev.hitsparks.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.vertex.PoseStack;
-import dev.hitsparks.ImpactState;
+import dev.hitsparks.Recoil;
 import dev.hitsparks.GeoRig;
 import dev.hitsparks.CitadelRig;
-import dev.hitsparks.Recoil;
 import dev.hitsparks.Strike;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.client.renderer.entity.LivingEntityRenderer;
-import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
-import net.minecraft.client.renderer.entity.state.EntityRenderState;
-import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
-import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.util.Mth;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
+// Custom renderers (including GeckoLib) can bypass LivingEntityRenderer completely.
 @Mixin(EntityRenderDispatcher.class)
 abstract class CustomRendererMixin {
-    // GeckoLib can replace createRenderState entirely. Capture its actual result
-    // at the dispatcher boundary before the entity is discarded for drawing.
-    @WrapOperation(method = "extractEntity", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/entity/EntityRenderer;createRenderState(Lnet/minecraft/world/entity/Entity;F)Lnet/minecraft/client/renderer/entity/state/EntityRenderState;"))
-    private EntityRenderState hitsparks$extract(EntityRenderer<?, ?> renderer, Entity entity, float partial,
-                                                Operation<EntityRenderState> original) {
-        EntityRenderState state = original.call(renderer, entity, partial);
-        Strike hit = entity instanceof LivingEntity target && target.deathTime == 0 && Strike.supports(target)
-                ? Strike.current(target) : null;
-        float age = hit == null ? -1 : entity.tickCount - hit.tick() + partial;
-        ((ImpactState)state).hitsparks$set(age, hit, !(renderer instanceof LivingEntityRenderer<?, ?, ?>));
-        ((ImpactState)state).hitsparks$geo(hit != null && renderer instanceof GeoRig.Renderer && entity instanceof LivingEntity living
-                ? new GeoRig.Hit(hit, age, net.minecraft.util.Mth.rotLerp(partial, living.yBodyRotO, living.yBodyRot),
-                        state.boundingBoxHeight, state.boundingBoxWidth) : null);
-        return state;
-    }
-
-    @WrapOperation(method = "submit", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/renderer/entity/EntityRenderer;submit(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V"))
-    private void hitsparks$custom(EntityRenderer<?, ?> renderer, EntityRenderState state, PoseStack pose,
-                                  SubmitNodeCollector nodes, CameraRenderState camera, Operation<Void> original) {
-        ImpactState impact = (ImpactState)state;
-        boolean apply = impact.hitsparks$geo() == null && impact.hitsparks$custom() && impact.hitsparks$strike() != null;
-        CitadelRig.Draw draw = null;
-        if (impact.hitsparks$strike() != null && state instanceof LivingEntityRenderState living
-                && renderer instanceof LivingEntityRenderer<?, ?, ?> mob && mob.getModel() instanceof CitadelRig.Model model) {
-            draw = model.hitsparks$rig().begin(impact.hitsparks$strike(), impact.hitsparks$age(), living.bodyRot);
-            apply = draw == null;
+    @WrapOperation(method = "render", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/entity/EntityRenderer;render(Lnet/minecraft/world/entity/Entity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))
+    private void hitsparks$custom(EntityRenderer<?> renderer, Entity entity, float yaw, float partial,
+                                   PoseStack pose, MultiBufferSource buffers, int light, Operation<Void> original) {
+        Recoil pending = null;
+        GeoRig.Scope geo = null;
+        Strike tilt = null;
+        float age = 0;
+        if (entity instanceof Mob mob && mob.deathTime == 0) {
+            Strike hit = Strike.current(mob);
+            if (hit != null) {
+                age = mob.tickCount - hit.tick() + partial;
+                float bodyYaw = Mth.rotLerp(partial, mob.yBodyRotO, mob.yBodyRot);
+                if (renderer instanceof LivingEntityRenderer<?, ?> living) {
+                    if (living.getModel() instanceof CitadelRig.Model model)
+                        pending = Recoil.pending(model, hit, age, bodyYaw);
+                } else if (renderer instanceof GeoRig.Renderer) {
+                    geo = new GeoRig.Scope(new GeoRig.Hit(hit, age, bodyYaw, mob.getBbHeight(), mob.getBbWidth()));
+                } else {
+                    tilt = hit;
+                }
+            }
         }
-        if (apply) pose.pushPose();
-        CitadelRig.Draw previous = CitadelRig.swap(draw);
+        if (tilt != null) pose.pushPose();
+        Recoil outer = Recoil.swap(pending);
+        GeoRig.Scope previous = GeoRig.Scope.swap(geo);
         try {
-            if (apply) pose.mulPose(Recoil.wholeBody(impact.hitsparks$strike(), impact.hitsparks$age(),
-                    state.boundingBoxHeight, state.boundingBoxWidth));
-            original.call(renderer, state, pose, nodes, camera);
+            if (tilt != null) pose.mulPose(Recoil.wholeBody(tilt, age,
+                    entity.getBbHeight(), entity.getBbWidth()));
+            original.call(renderer, entity, yaw, partial, pose, buffers, light);
         } finally {
-            CitadelRig.swap(previous);
-            if (apply) pose.popPose();
+            Recoil.swap(outer);
+            GeoRig.Scope.swap(previous);
+            if (tilt != null) pose.popPose();
         }
     }
 }

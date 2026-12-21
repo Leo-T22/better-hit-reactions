@@ -1,7 +1,7 @@
 package dev.hitsparks;
 
-import java.util.*;
 import com.mojang.blaze3d.vertex.PoseStack;
+import java.util.*;
 import net.minecraft.client.model.geom.ModelPart;
 import org.joml.Matrix4f;
 
@@ -14,27 +14,6 @@ public final class RigCheck {
         tree.put(part, children);
         part.setPos(x, y, z);
         return part;
-    }
-
-    @org.junit.Test
-    public void nestedDrawRestoresOuterOffsetsWithoutChangingTheModel() {
-        var head = part(2, 3, 4);
-        var stack = new PoseStack();
-        var previous = Recoil.swap(Map.of(head, new Matrix4f().translation(0.25f, 0, 0)));
-        try {
-            var outer = Recoil.swap(null);
-            try {
-                Recoil.draw(head, stack);
-                org.junit.Assert.assertEquals(0f, stack.last().pose().m30(), 0f);
-            } finally {
-                Recoil.swap(outer);
-            }
-            Recoil.draw(head, stack);
-            org.junit.Assert.assertEquals(0.25f, stack.last().pose().m30(), 0f);
-            org.junit.Assert.assertEquals(2f, head.x, 0f);
-        } finally {
-            Recoil.swap(previous);
-        }
     }
 
     @org.junit.Test
@@ -53,6 +32,22 @@ public final class RigCheck {
         }
     }
 
+    // Materialize the draw matrices for tests that inspect joint positions.
+    private static void pose(Recoil.Rig rig, Strike hit, float age, float yaw) {
+        rig.pose(hit, age, yaw, (part, local) -> {
+            local.translate(part.x, part.y, part.z).rotateZYX(part.zRot, part.yRot, part.xRot);
+            var angles = local.getEulerAnglesZYX(new org.joml.Vector3f());
+            part.setPos(local.m30(), local.m31(), local.m32());
+            part.setRotation(angles.x, angles.y, angles.z);
+        });
+    }
+
+    private static Matrix4f offset(ModelPart part) {
+        PoseStack pose = new PoseStack();
+        Recoil.draw(part, pose);
+        return pose.last().pose();
+    }
+
     @org.junit.Test
     public void forelimbsInLegGroupsStayPlanted() {
         var root = part(0, 0, 0);
@@ -66,8 +61,33 @@ public final class RigCheck {
         var rig = new Recoil.Rig(root, tree::get);
         org.junit.Assert.assertEquals(4, rig.legs.size());
         var initial = rig.legs.stream().map(Recoil.Joint::frame).toList();
-        rig.pose(new Strike(1, 0, 0.5f, 0), Recoil.BODY.peak, 0);
+        pose(rig, new Strike(1, 0, 0.5f, 0), Recoil.BODY.peak, 0);
         org.junit.Assert.assertEquals(initial, rig.legs.stream().map(Recoil.Joint::frame).toList());
+    }
+
+    @org.junit.Test
+    public void playerSkinLayersFollowTheirBaseParts() {
+        var root = part(0, 0, 0);
+        var parts = tree.get(root);
+        parts.put("head", part(0, 0, 0));
+        parts.put("hat", part(0, 0, 0));
+        parts.put("body", part(0, 0, 0));
+        parts.put("jacket", part(0, 0, 0));
+        for (int sign : new int[]{-1, 1}) {
+            String side = sign < 0 ? "right_" : "left_";
+            parts.put(side + "arm", part(sign * 5, 2, 0));
+            parts.put(side + "sleeve", part(sign * 5, 2, 0));
+            parts.put(side + "leg", part(sign * 2, 12, 0));
+        }
+        var rig = new Recoil.Rig(root, tree::get);
+        var offsets = new IdentityHashMap<ModelPart, Matrix4f>();
+        rig.pose(new Strike(1, 0, 0.8f, 0), Recoil.BODY.peak, 30, offsets::put);
+        Map.of("body", "jacket", "head", "hat", "left_arm", "left_sleeve", "right_arm", "right_sleeve")
+                .forEach((base, layer) -> {
+                    var expected = offsets.get(parts.get(base));
+                    org.junit.Assert.assertNotNull(base, expected);
+                    org.junit.Assert.assertEquals(layer, expected, offsets.get(parts.get(layer)));
+                });
     }
 
     private void check(boolean nested, float yaw) {
@@ -87,7 +107,7 @@ public final class RigCheck {
         group.put("right_leg", part(-2, 12, 0));
         var rig = new Recoil.Rig(root, tree::get);
         var before = rig.legs.stream().map(Recoil.Joint::frame).toList();
-        rig.pose(new Strike(0, -1, 0.9f, 0), Recoil.BODY.peak, yaw);
+        pose(rig, new Strike(0, -1, 0.9f, 0), Recoil.BODY.peak, yaw);
         for (int i = 0; i < before.size(); i++) {
             Matrix4f after = rig.legs.get(i).frame();
             if (!after.equals(before.get(i), 0.0001f)) throw new AssertionError("Leg moved");
@@ -122,7 +142,7 @@ public final class RigCheck {
                 }
                 var rig = new Recoil.Rig(root, tree::get);
                 var before = rig.legs.stream().map(Recoil.Joint::frame).toList();
-                rig.pose(new Strike(direction, 0, 0.5f, 0), Recoil.BODY.peak, 0);
+                pose(rig, new Strike(direction, 0, 0.5f, 0), Recoil.BODY.peak, 0);
                 org.junit.Assert.assertEquals(4, rig.legs.size());
                 org.junit.Assert.assertEquals(direction * (upright ? 26 : 22), Math.toDegrees(body.zRot), 0.01);
                 org.junit.Assert.assertTrue(body.x * direction > 0);
@@ -150,14 +170,14 @@ public final class RigCheck {
         };
         Strike first = new Strike(0, -1, 0.9f, 0);
         Strike next = new Strike(1, 0, 0.5f, 11).confirmed(11, first);
-        rig.pose(first, 11, 0);
+        pose(rig, first, 11, 0);
         var before = rig.joints.stream().map(Recoil.Joint::frame).toList();
         reset.run();
-        rig.pose(next, 0, 0);
+        pose(rig, next, 0, 0);
         for (int i=0; i<before.size(); i++)
             org.junit.Assert.assertTrue(before.get(i).equals(rig.joints.get(i).frame(), 0.0001f));
         reset.run();
-        rig.pose(next, 1, 0);
+        pose(rig, next, 1, 0);
         // Read the combined rotation in the same XYZ order used to sum the impulses.
         ModelPart body = group.get("body");
         var angles = new Matrix4f().rotationZYX(body.zRot, body.yRot, body.xRot)
@@ -187,13 +207,69 @@ public final class RigCheck {
             parts.put("upper_mouth", part(0, 0, 0));
             parts.put("head_saddle", part(0, 0, 0));
             tree.get(parts.get("head")).put("left_ear", part(1, -2, 3));
-            var before = parts.values().stream().map(ModelPart::storePose).toList();
+            var before = parts.values().stream().map(RigCheck::snapshot).toList();
             var rig = new Recoil.Rig(root, tree::get);
             Strike hit = new Strike(1, 0, 0.9f, 0);
-            rig.pose(hit, Recoil.BODY.peak, 0);
+            pose(rig, hit, Recoil.BODY.peak, 0);
             org.junit.Assert.assertTrue(Math.abs(neck.x) > 1f);
-            org.junit.Assert.assertEquals(before, parts.values().stream().map(ModelPart::storePose).toList());
+            org.junit.Assert.assertEquals(before, parts.values().stream().map(RigCheck::snapshot).toList());
         }
+    }
+
+    private static List<Float> snapshot(ModelPart p) {
+        return List.of(p.x, p.y, p.z, p.xRot, p.yRot, p.zRot, p.xScale, p.yScale, p.zScale);
+    }
+
+    @org.junit.Test
+    public void sharedModelRestoresAnimatedPose() {
+        ModelPart root = part(0, 0, 0);
+        ModelPart torso = part(0, 2, 0);
+        torso.xScale = 1.15f;
+        torso.yRot = 0.15f;
+        tree.get(root).put("body", torso);
+        tree.get(root).put("left_leg", part(2, 12, 0));
+        tree.get(root).put("right_leg", part(-2, 12, 0));
+        var original = snapshot(torso);
+        var reaction = new Recoil(new Recoil.Rig(root, tree::get), new Strike(1, 0, 1, 0), 4, 0);
+        try {
+            reaction.apply();
+            org.junit.Assert.assertFalse(offset(torso).equals(new Matrix4f(), 0.0001f));
+            org.junit.Assert.assertEquals(original, snapshot(torso));
+        } finally {
+            Recoil.swap(null);
+        }
+        org.junit.Assert.assertTrue(offset(torso).equals(new Matrix4f(), 0.0001f));
+        org.junit.Assert.assertEquals(original, snapshot(torso));
+    }
+
+    @org.junit.Test
+    public void independentHeadPiecesAndCopiedLayersShareOffsets() {
+        var root = part(0, 0, 0);
+        var head = part(0, 4, -6);
+        var snout = part(0, 6, -9);
+        var body = part(0, 8, 0);
+        tree.get(root).putAll(Map.of("head", head, "custom_muzzle", snout, "body", body,
+                "left_leg", part(2, 12, 0), "right_leg", part(-2, 12, 0)));
+        var layer = part(0, 0, 0);
+        var hood = part(0, 3, -5);
+        var coat = part(0, 8, 0);
+        tree.get(layer).putAll(Map.of("head", hood, "body", coat));
+        var rig = new Recoil.Rig(root, tree::get, List.of(snout, head));
+        var outer = new Recoil.Rig(layer, tree::get);
+        var reaction = new Recoil(rig, new Strike(1, 0, 1, 0), 4, 0);
+        try {
+            reaction.apply();
+            reaction.link(rig, outer);
+            hood.xRot = 0.3f;
+            org.junit.Assert.assertFalse(offset(head).equals(new Matrix4f(), 0.0001f));
+            org.junit.Assert.assertTrue(offset(head).equals(offset(snout), 0.0001f));
+            org.junit.Assert.assertTrue(offset(head).equals(offset(hood), 0.0001f));
+            org.junit.Assert.assertTrue(offset(body).equals(offset(coat), 0.0001f));
+            org.junit.Assert.assertEquals(0.3f, hood.xRot, 0f);
+        } finally {
+            Recoil.swap(null);
+        }
+        org.junit.Assert.assertTrue(offset(hood).equals(new Matrix4f(), 0.0001f));
     }
 
     // Unit tests run without the mixin accessor, so inspect the baked model directly.
@@ -210,25 +286,24 @@ public final class RigCheck {
 
     @org.junit.Test
     public void snowGolemBendsAboveBase() {
-        var root = net.minecraft.client.model.animal.golem.SnowGolemModel.createBodyLayer().bakeRoot();
+        var root = net.minecraft.client.model.SnowGolemModel.createBodyLayer().bakeRoot();
         var rig = new Recoil.Rig(root, RigCheck::children);
-        var base = root.getChild("lower_body").storePose();
-        var head = root.getChild("head").storePose();
-        var arm = root.getChild("left_arm").storePose();
-        rig.pose(new Strike(1, 0, 0.5f, 0), Recoil.BODY.peak, 0);
-        org.junit.Assert.assertEquals(base, root.getChild("lower_body").storePose());
-        org.junit.Assert.assertNotEquals(head, root.getChild("head").storePose());
-        org.junit.Assert.assertNotEquals(arm, root.getChild("left_arm").storePose());
+        var base = snapshot(root.getChild("lower_body"));
+        var head = snapshot(root.getChild("head"));
+        var arm = snapshot(root.getChild("left_arm"));
+        pose(rig, new Strike(1, 0, 0.5f, 0), Recoil.BODY.peak, 0);
+        org.junit.Assert.assertEquals(base, snapshot(root.getChild("lower_body")));
+        org.junit.Assert.assertNotEquals(head, snapshot(root.getChild("head")));
+        org.junit.Assert.assertNotEquals(arm, snapshot(root.getChild("left_arm")));
         org.junit.Assert.assertTrue(root.getChild("upper_body").zRot > 0.3f);
     }
 
     @org.junit.Test
     public void beesAndBothSlimeLayersRockTogether() {
         for (var layer : List.of(
-                net.minecraft.client.model.animal.bee.AdultBeeModel.createBodyLayer(),
-                net.minecraft.client.model.animal.bee.BabyBeeModel.createBodyLayer(),
-                net.minecraft.client.model.monster.slime.SlimeModel.createInnerBodyLayer(),
-                net.minecraft.client.model.monster.slime.SlimeModel.createOuterBodyLayer())) {
+                net.minecraft.client.model.BeeModel.createBodyLayer(),
+                net.minecraft.client.model.SlimeModel.createInnerBodyLayer(),
+                net.minecraft.client.model.SlimeModel.createOuterBodyLayer())) {
             org.junit.Assert.assertFalse(new Recoil.Rig(layer.bakeRoot(), RigCheck::children).articulated());
         }
         var first = new Strike(1, 0, 0.5f, 0);

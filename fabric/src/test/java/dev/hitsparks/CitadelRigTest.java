@@ -39,41 +39,41 @@ public class CitadelRigTest {
     @Test public void unnamedBoxesFollowMovingParentsWithoutMovingFeet() {
         var adapter = new CitadelRig(this, List.of(body));
         assertTrue(adapter.rig.articulated());
-        var previous = CitadelRig.swap(null);
+        var previous = Recoil.swap(null);
         try {
             for (float pitch : new float[]{0, .3f, -.2f}) {
                 body.angle = pitch;
-                CitadelRig.swap(adapter.begin(new Strike(1, 0, .8f, 0), 4, 0));
+                new Recoil(adapter.rig, new Strike(1, 0, .8f, 0), 4, 0, adapter).apply();
                 for (Box foot : body.children) {
                     var stack = new PoseStack();
-                    CitadelRig.draw(body, stack);
+                    Recoil.draw(body, stack);
                     assertFalse(stack.last().pose().equals(new Matrix4f(), .0001f));
                     var parent = new Matrix4f().translation(0, .75f, 0).rotateX(pitch).scale(1.2f, 1, 1);
                     stack.mulPose(parent);
-                    CitadelRig.draw(foot, stack);
+                    Recoil.draw(foot, stack);
                     assertTrue(stack.last().pose().equals(parent, .0001f));
                 }
             }
         } finally {
-            CitadelRig.swap(previous);
+            Recoil.swap(previous);
         }
     }
 
     @Test public void overriddenRendererSamplesOnlyWhenItDraws() {
         var adapter = new CitadelRig(this, List.of(body));
         var hit = new Strike(1, 0, .8f, 0);
-        var previous = CitadelRig.swap(adapter.begin(hit, 4, 0));
+        var previous = Recoil.swap(Recoil.pending(() -> adapter, hit, 4, 0));
         try {
             body.angle = .25f;
             var stack = new PoseStack();
-            CitadelRig.draw(body, stack);
+            Recoil.draw(body, stack);
             assertFalse(stack.last().pose().equals(new Matrix4f(), .0001f));
             var parent = new Matrix4f().translation(0, .75f, 0).rotateX(body.angle).scale(1.2f, 1, 1);
             stack.mulPose(parent);
-            CitadelRig.draw(legRight, stack);
+            Recoil.draw(legRight, stack);
             assertTrue(stack.last().pose().equals(parent, .0001f));
         } finally {
-            CitadelRig.swap(previous);
+            Recoil.swap(previous);
         }
     }
 
@@ -82,44 +82,19 @@ public class CitadelRigTest {
         var chest = new Box("body", 12, 0, arm, new Box("right_arm", -8, 0),
                 new Box("left_leg", 0, 0), new Box("right_leg", 0, 0));
         var adapter = new CitadelRig(this, List.of(chest));
-        var previous = CitadelRig.swap(null);
+        var previous = Recoil.swap(null);
         try {
-            CitadelRig.swap(adapter.begin(new Strike(0, 1, .8f, 0), 4, 0));
+            new Recoil(adapter.rig, new Strike(0, 1, .8f, 0), 4, 0, adapter).apply();
             var stack = new PoseStack();
-            CitadelRig.draw(arm, stack);
+            Recoil.draw(arm, stack);
             assertFalse(stack.last().pose().equals(new Matrix4f(), .0001f));
         } finally {
-            CitadelRig.swap(previous);
+            Recoil.swap(previous);
         }
     }
 
-    @Test public void allEightLegsCancelTheMovingTorso() {
-        var legs = new java.util.ArrayList<Box>();
-        for (String side : List.of("left", "right")) {
-            for (String position : List.of("Fore", "MidFore", "MidBack", "Back"))
-                legs.add(new Box(side + position + "Leg", 2, legs.size() % 4 * 2 - 3));
-        }
-        var shell = new Box("body", 16, 0, legs.toArray(Box[]::new));
-        var adapter = new CitadelRig(this, List.of(shell));
-        assertEquals(8, adapter.rig.legs.size());
-        var previous = CitadelRig.swap(adapter.begin(new Strike(1, 0, .8f, 0), 4, 0));
-        try {
-            var parent = new Matrix4f().translation(0, 1, 0).scale(1.2f, 1, 1);
-            for (Box leg : legs) {
-                var stack = new PoseStack();
-                CitadelRig.draw(shell, stack);
-                stack.mulPose(parent);
-                assertFalse(stack.last().pose().equals(parent, .0001f));
-                CitadelRig.draw(leg, stack);
-                assertTrue(stack.last().pose().equals(parent, .0001f));
-            }
-        } finally {
-            CitadelRig.swap(previous);
-        }
-    }
-
-    @Test public void leglessModelUsesFallback() {
-        var fish = new CitadelRig(this, List.of(new Box("body", 0, 0)));
-        assertNull(fish.begin(new Strike(1, 0, .5f, 0), 4, 0));
+    @Test public void recognizesMiddleAndFrontLegs() {
+        for (String name : List.of("leftForeLeg", "rightMidLeg", "leftMidBackLeg", "rightMidForeLeg"))
+            assertEquals(Recoil.Role.LEG, Recoil.role(name));
     }
 }

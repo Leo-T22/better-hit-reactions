@@ -4,7 +4,7 @@ import dev.hitsparks.CitadelRig;
 import org.spongepowered.asm.mixin.*;
 
 @Pseudo
-@Mixin(targets = "com.github.alexthe666.alexsmobs.citadel.client.model.basic.BasicEntityModel", remap = false)
+@Mixin(targets = "com.github.alexthe666.citadel.client.model.basic.BasicEntityModel", remap = false)
 abstract class CitadelModelMixin implements CitadelRig.Model {
     @Shadow public abstract Iterable<?> parts();
     // Boxes reference their owner. Keep the cache on the model itself so

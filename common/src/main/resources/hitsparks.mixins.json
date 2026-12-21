@@ -1,9 +1,9 @@
 {
   "required": true,
-  "compatibilityLevel": "JAVA_25",
+  "compatibilityLevel": "JAVA_21",
   "minVersion": "0.8",
   "package": "dev.hitsparks.mixin",
-  "client": ["PartChildren", "PartDrawMixin", "ModelDrawMixin", "AimMixin", "HurtMixin", "ImpactStateMixin", "ImpactRendererMixin", "CustomRendererMixin", "GeoRendererMixin", "GeoPassMixin", "GeoBoneMixin",
+  "client": ["PartChildren", "PartParentMixin", "BodyParts", "LayerModelMixin", "AimMixin", "HurtMixin", "ImpactRendererMixin", "CustomRendererMixin", "GeoRendererMixin", "GeoModelMixin", "GeoBoneMixin",
     "CitadelModelMixin", "CitadelPartMixin", "CitadelBoxMixin"],
   "injectors": { "defaultRequire": 1 }
 }

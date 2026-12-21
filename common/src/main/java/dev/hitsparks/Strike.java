@@ -1,7 +1,6 @@
 package dev.hitsparks;
 
-import com.google.common.collect.MapMaker;
-import java.util.Map;
+import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Mob;
@@ -32,9 +31,8 @@ public record Strike(float x, float z, float height, int tick, Strike previous) 
     private void recordHit(LivingEntity target) {
         active.put(target, confirmed(target.tickCount, active.get(target)));
     }
-    // Weak identity keys avoid Entity.hashCode() on previews with no assigned ID.
-    private static final Map<LivingEntity, Strike> pending = new MapMaker().weakKeys().makeMap();
-    private static final Map<LivingEntity, Strike> active = new MapMaker().weakKeys().makeMap();
+    private static final WeakHashMap<LivingEntity, Strike> pending = new WeakHashMap<>();
+    private static final WeakHashMap<LivingEntity, Strike> active = new WeakHashMap<>();
 
     public static void aim(Player player, LivingEntity target) {
         pending.remove(target);

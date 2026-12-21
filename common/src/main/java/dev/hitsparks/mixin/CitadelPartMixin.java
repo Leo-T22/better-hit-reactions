@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
 
 @Pseudo
-@Mixin(targets = "com.github.alexthe666.alexsmobs.citadel.client.model.basic.BasicModelPart", remap = false)
+@Mixin(targets = "com.github.alexthe666.citadel.client.model.basic.BasicModelPart", remap = false)
 abstract class CitadelPartMixin implements CitadelRig.Part {
     @Shadow public float rotationPointX, rotationPointY, rotationPointZ;
     @Shadow public float rotateAngleX, rotateAngleY, rotateAngleZ;

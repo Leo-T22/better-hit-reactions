@@ -1,89 +1,134 @@
 package dev.hitsparks;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.hitsparks.mixin.BodyParts;
 import dev.hitsparks.mixin.PartChildren;
 import java.util.*;
-import java.util.function.Function;
 import java.util.function.BiConsumer;
-import net.minecraft.client.model.Model;
+import java.util.function.Function;
+import net.minecraft.client.model.EntityModel;
+import net.minecraft.client.model.HierarchicalModel;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 public final class Recoil {
-    private static final Map<Model<?>, Rig> RIGS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<EntityModel<?>, Rig> RIGS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final float RAD = (float) Math.PI / 180f;
 
     public static final int DURATION = 24;
 
-    private Recoil() {}
+    private final Rig rig;
+    private final Strike hit;
+    private final float age, yaw;
+    private static final ThreadLocal<Recoil> ACTIVE = new ThreadLocal<>();
+    private final Map<Object, Matrix4f> offsets = new IdentityHashMap<>();
+    private final CitadelRig citadel;
 
-    public static void apply(Model<?> model, Object state) {
-        if (!(state instanceof LivingEntityRenderState living)) return;
-        ImpactState impact = (ImpactState) living;
-        float age = impact.hitsparks$age();
-        Strike hit = impact.hitsparks$strike();
-        if (impact.hitsparks$custom() || hit == null || age < 0 || age >= DURATION) return;
-        Rig rig = RIGS.computeIfAbsent(model, Recoil::discover);
-        rig.pose(hit, age, living.bodyRot);
+    Recoil(Rig rig, Strike hit, float age, float yaw) {
+        this(rig, hit, age, yaw, null);
     }
 
-    private static final ThreadLocal<Map<ModelPart, Matrix4f>> DRAW = new ThreadLocal<>();
-
-    // Resource packs may replace joint values at render time, after setupAnim.
-    // Add the recoil in part space without changing the pack's animation data.
-    public static Map<ModelPart, Matrix4f> drawOffsets(Model<?> model, Object state) {
-        if (!(state instanceof LivingEntityRenderState living)) return null;
-        ImpactState impact = (ImpactState) living;
-        Strike hit = impact.hitsparks$strike();
-        float age = impact.hitsparks$age();
-        if (impact.hitsparks$custom() || hit == null || age < 0 || age >= DURATION) return null;
-        Rig rig = RIGS.computeIfAbsent(model, Recoil::discover);
-        if (!rig.articulated()) return null;
-        Map<ModelPart, Matrix4f> offsets = new IdentityHashMap<>();
-        rig.pose(hit, age, living.bodyRot, (part, matrix) -> {
-            matrix.setTranslation(matrix.m30() / 16, matrix.m31() / 16, matrix.m32() / 16);
-            offsets.put(part, matrix);
-        });
-        return offsets;
+    Recoil(Rig rig, Strike hit, float age, float yaw, CitadelRig citadel) {
+        this.citadel = citadel;
+        this.rig = rig;
+        this.hit = hit;
+        this.age = age;
+        this.yaw = yaw;
     }
 
-    public static Map<ModelPart, Matrix4f> swap(Map<ModelPart, Matrix4f> next) {
-        var previous = DRAW.get();
-        if (next != previous) DRAW.set(next);
+    private static Rig discover(EntityModel<?> model) {
+        if (model instanceof HierarchicalModel<?> tree) return new Rig(tree.root());
+        if (model instanceof BodyParts list) {
+            for (ModelPart part : list.hitsparks$bodyParts()) {
+                ModelPart root = modelRoot(part);
+                return new Rig(root, Recoil::children, list.hitsparks$headParts());
+            }
+        }
+        return null;
+    }
+
+    // EMF builds its wrapper tree after ModelPart construction. Its public root
+    // exposes the named model parts even when vanilla parent links are missing.
+    private static ModelPart modelRoot(ModelPart part) {
+        if (part.getClass().getName().startsWith("traben.entity_model_features.")) {
+            try {
+                if (part.getClass().getMethod("getRoot").invoke(part) instanceof ModelPart root) return root;
+            } catch (ReflectiveOperationException ignored) {
+                // Older EMF versions can still use the normal parent walk.
+            }
+        }
+        ModelPart root = part;
+        ModelPart parent;
+        while ((parent = ((ParentPart)(Object)root).hitsparks$parent()) != null) root = parent;
+        return root;
+    }
+
+    public static Recoil begin(EntityModel<?> model, PoseStack pose, Strike hit, float age,
+                               float yaw, float height, float width) {
+        if (age < 0 || age >= DURATION) return null;
+        CitadelRig citadel = model instanceof CitadelRig.Model boxes ? boxes.hitsparks$rig() : null;
+        Rig rig = citadel == null ? RIGS.computeIfAbsent(model, Recoil::discover) : citadel.rig;
+        if (rig == null || !rig.articulated()) {
+            pose.mulPose(wholeBody(hit, age, height, width));
+            return null;
+        }
+        return new Recoil(rig, hit, age, yaw, citadel);
+    }
+
+    private static Map<String, ModelPart> children(ModelPart part) {
+        return ((PartChildren)(Object)part).hitsparks$children();
+    }
+
+    public static Recoil swap(Recoil next) {
+        var previous = ACTIVE.get();
+        if (next != previous) ACTIVE.set(next);
         return previous;
     }
 
-    public static void draw(ModelPart part, PoseStack stack) {
-        var offsets = DRAW.get();
-        if (offsets == null) return;
-        var matrix = offsets.get(part);
-        if (matrix != null) stack.mulPose(matrix);
+    // A MobRenderer can override render() and never call LivingEntityRenderer.
+    // Defer reading its boxes until the first draw, after its own setupAnim.
+    public static Recoil pending(CitadelRig.Model model, Strike hit, float age, float yaw) {
+        CitadelRig adapter = model.hitsparks$rig();
+        return adapter.rig.articulated() ? new Recoil(adapter.rig, hit, age, yaw, adapter) : null;
     }
 
-    // Apply once to the complete submission so separate layers share the same pivot.
-    public static void rock(Model<?> model, LivingEntityRenderState state, PoseStack pose) {
-        ImpactState impact = (ImpactState) state;
-        Strike hit = impact.hitsparks$strike();
-        if (hit == null) return;
-        Rig rig = RIGS.computeIfAbsent(model, Recoil::discover);
-        if (!rig.articulated()) {
-            pose.mulPose(wholeBody(hit, impact.hitsparks$age(), state.boundingBoxHeight, state.boundingBoxWidth));
-        }
+    // Keep vanilla poses untouched. ModelPart translates in blocks, rigs use pixels.
+    public void apply() {
+        if (citadel != null) citadel.sample();
+        rig.pose(hit, age, yaw, (part, delta) -> {
+            delta.setTranslation(delta.m30() / 16, delta.m31() / 16, delta.m32() / 16);
+            offsets.put(citadel == null ? part : citadel.box(part), delta);
+        });
+        swap(this);
     }
 
-    private static Rig discover(Model<?> model) {
-        ModelPart part = model.root();
-        // A model can expose an EMF wrapper below its named root.
-        if (part.getClass().getName().startsWith("traben.entity_model_features.")) {
-            try {
-                if (part.getClass().getMethod("getRoot").invoke(part) instanceof ModelPart root) part = root;
-            } catch (ReflectiveOperationException ignored) {
-                // Fall back to the model root if EMF has no public root accessor.
-            }
-        }
-        return new Rig(part);
+    public static void draw(Object part, PoseStack pose) {
+        Recoil current = ACTIVE.get();
+        if (current == null) return;
+        if (current.citadel != null && current.offsets.isEmpty() && part instanceof CitadelRig.Box)
+            current.apply();
+        Matrix4f matrix = current.offsets.get(part);
+        if (matrix != null) pose.mulPose(matrix);
+    }
+
+    // Layer models often run their own setupAnim after copying the parent model.
+    // Match by full part path and reuse the parent's delta, never its absolute pose.
+    public static void copyLayer(EntityModel<?> source, EntityModel<?> layer) {
+        Recoil current = ACTIVE.get();
+        if (current == null || source == layer) return;
+        Rig from = RIGS.get(source);
+        if (from == null || from.torso == null || !current.offsets.containsKey(from.torso.part)) return;
+        Rig to = RIGS.computeIfAbsent(layer, Recoil::discover);
+        if (to != null) current.link(from, to);
+    }
+
+    void link(Rig from, Rig to) {
+        from.paths.forEach((path, part) -> {
+            Matrix4f delta = offsets.get(part);
+            ModelPart target = to.paths.get(path);
+            if (delta != null && target != null) offsets.put(target, delta);
+        });
     }
 
     public static Matrix4f wholeBody(Strike hit, float age, float height, float width) {
@@ -110,11 +155,11 @@ public final class Recoil {
 
     static Role role(String name) {
         String n = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-        if (n.matches("(body|torso|chest|upperbody|uppertorso|spine|trunk|bodymain|mainbody|ribcage)")) return Role.TORSO;
+        if (n.matches("(body|jacket|torso|chest|upperbody|uppertorso|spine|trunk|bodymain|mainbody|ribcage)")) return Role.TORSO;
         // A named assembly owns the neck, muzzle and accessories. Stop at its
         // pivot so descendants inherit recoil without getting a second transform.
-        if (n.matches("(head|skull|neck|headmain|mainhead|headparts|headgroup|neckparts)[0-9]*")) return Role.HEAD;
-        if (n.matches("(left|right|l|r)?(upper)?(arm|shoulder)(left|right|l|r)?[0-9]*")) return Role.ARM;
+        if (n.matches("(head|hat|skull|neck|headmain|mainhead|headparts|headgroup|neckparts)[0-9]*")) return Role.HEAD;
+        if (n.matches("(left|right|l|r)?(upper)?(arm|sleeve|shoulder)(left|right|l|r)?[0-9]*")) return Role.ARM;
         if (n.matches("(left|right|front|fore|mid|middle|back|hind|rear|upper|l|r)*(leg|thigh)(left|right|l|r)?[0-9]*")) return Role.LEG;
         return Role.OTHER;
     }
@@ -136,15 +181,22 @@ public final class Recoil {
     static final class Rig {
         final List<Joint> joints = new ArrayList<>();
         final List<Joint> legs = new ArrayList<>();
-        Joint torso;
+        final Map<String, ModelPart> paths = new HashMap<>();
+        final Set<ModelPart> headGroup = Collections.newSetFromMap(new IdentityHashMap<>());
+        Joint torso, head;
         boolean stacked;
 
         Rig(ModelPart root) {
-            this(root, part -> ((PartChildren)(Object)part).hitsparks$children());
+            this(root, Recoil::children);
         }
 
         Rig(ModelPart root, Function<ModelPart, Map<String, ModelPart>> children) {
-            scan(root, Role.OTHER, null, children, false);
+            this(root, children, List.of());
+        }
+
+        Rig(ModelPart root, Function<ModelPart, Map<String, ModelPart>> children, Iterable<ModelPart> heads) {
+            heads.forEach(headGroup::add);
+            scan(root, Role.OTHER, null, children, "");
             // A stacked body hinges at the upper section's own animated origin.
             stacked = legs.isEmpty() && root.hasChild("upper_body") && root.hasChild("lower_body");
         }
@@ -153,8 +205,12 @@ public final class Recoil {
             return torso != null && (stacked || legs.size() >= 2);
         }
 
-        private void scan(ModelPart part, Role role, Joint parent, Function<ModelPart, Map<String, ModelPart>> children, boolean legGroup) {
+        private void scan(ModelPart part, Role role, Joint parent, Function<ModelPart, Map<String, ModelPart>> children, String path) {
+            paths.put(path, part);
+            boolean namedHead = role == Role.HEAD;
+            if (headGroup.contains(part)) role = Role.HEAD;
             Joint joint = new Joint(part, role, parent);
+            if (headGroup.contains(part) && (head == null || namedHead)) head = joint;
             if (role == Role.LEG) {
                 legs.add(joint);
                 if (joint.under(Role.TORSO)) joints.add(joint);
@@ -164,15 +220,12 @@ public final class Recoil {
             if (role != Role.OTHER && !joint.under(role)) joints.add(joint);
             if (role == Role.HEAD || role == Role.ARM) return;
             // Some quadruped rigs name the front legs "arms" inside a leg group.
+            boolean legGroup = path.matches("(?i).*/(?:front|back|hind|rear)?_?legs");
             children.apply(part).forEach((name, child) -> {
                 Role kind = role(name);
                 if (legGroup && kind == Role.ARM) kind = Role.LEG;
-                scan(child, kind, joint, children, name.matches("(?i)(?:front|back|hind|rear)?_?legs"));
+                scan(child, kind, joint, children, path + "/" + name);
             });
-        }
-
-        void pose(Strike hit, float age, float yaw) {
-            pose(hit, age, yaw, Recoil::transform);
         }
 
         // Many quadrupeds use arm bones at the front. Only anchor a matching
@@ -214,7 +267,8 @@ public final class Recoil {
                 motion.add(impulse, elapsed, yaw, multi, upright);
             }
             Matrix4f lean = around(hip, motion.rotation(motion.body));
-            // Descendants first: parent frames must still be in the original animation pose.
+            // Separate head pieces must turn around one common animated pivot.
+            Vector3f headPivot = head == null ? null : head.frame().getTranslation(new Vector3f());
             for (int i = joints.size() - 1; i >= 0; i--) {
                 Joint joint = joints.get(i);
                 Matrix4f parent = joint.parent.frame();
@@ -226,7 +280,8 @@ public final class Recoil {
                     // Legs parented to a rotating torso need an equal and opposite transform.
                     delta.set(lean).invert();
                 } else if (joint.role == Role.HEAD) {
-                    delta.mul(around(pivot, motion.rotation(motion.head)));
+                    Vector3f center = headGroup.contains(joint.part) ? headPivot : pivot;
+                    delta.mul(around(center, motion.rotation(motion.head)));
                 } else if (joint.role == Role.ARM) {
                     Vector3f arm = pivot.x >= hip.x ? motion.left : motion.right;
                     delta.mul(around(pivot, motion.rotation(arm)));
@@ -312,12 +367,5 @@ public final class Recoil {
 
     static Matrix4f around(Vector3f pivot, Matrix4f rotation) {
         return new Matrix4f().translation(pivot).mul(rotation).translate(-pivot.x, -pivot.y, -pivot.z);
-    }
-
-    static void transform(ModelPart part, Matrix4f local) {
-        local.translate(part.x, part.y, part.z).rotateZYX(part.zRot, part.yRot, part.xRot);
-        Vector3f angles = local.getEulerAnglesZYX(new Vector3f());
-        part.setPos(local.m30(), local.m31(), local.m32());
-        part.setRotation(angles.x, angles.y, angles.z);
     }
 }

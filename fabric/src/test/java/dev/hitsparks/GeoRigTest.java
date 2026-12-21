@@ -6,12 +6,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class GeoRigTest {
-    public record Bone(String name, float pivotX, float pivotY, float pivotZ, Bone... children) {}
-    public record Model(Bone... topLevelBones) {}
+    public record Bone(String name, float pivotX, float pivotY, float pivotZ, Bone... children) {
+        public String getName() { return name; }
+        public float getPivotX() { return pivotX; }
+        public float getPivotY() { return pivotY; }
+        public float getPivotZ() { return pivotZ; }
+        public java.util.List<Bone> getChildBones() { return java.util.List.of(children); }
+    }
 
     private GeoRig.Draw pose(Bone... roots) {
         Strike hit = new Strike(1, 0, .8f, 3, new Strike(0, -1, .5f, 0));
-        return new GeoRig.Hit(hit, 4, 20, 2, 1).draw(new Model(roots));
+        return new GeoRig.Hit(hit, 4, 20, 2, 1).draw(java.util.List.of(roots));
     }
 
     @Test public void movingQuadrupedKeepsItsAnimatedPaws() {

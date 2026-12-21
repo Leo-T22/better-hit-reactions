@@ -5,7 +5,10 @@ plugins {
 neoForge {
     version = project.neo_version
     runs {
-        client { client() }
+        client {
+            client()
+            gameDirectory = file("run/1.21.1")
+        }
     }
     mods {
         hitsparks { sourceSet(sourceSets.main) }

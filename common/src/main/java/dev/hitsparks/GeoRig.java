@@ -10,7 +10,29 @@ import org.joml.Vector3f;
 /** GeckoLib's pivots are absolute model coordinates, in sixteenths of a block. */
 public final class GeoRig {
     public interface Renderer {}
-    public interface Pass { Draw hitsparks$draw(); }
+    public static final class Scope {
+        private static final ThreadLocal<Scope> ACTIVE = new ThreadLocal<>();
+        private final Hit hit;
+        private Draw draw;
+
+        public Scope(Hit hit) { this.hit = hit; }
+
+        public static Scope swap(Scope next) {
+            Scope previous = ACTIVE.get();
+            if (next != previous) ACTIVE.set(next);
+            return previous;
+        }
+
+        public static void model(List<?> roots) {
+            Scope scope = ACTIVE.get();
+            if (scope != null) scope.draw = scope.hit.draw(roots);
+        }
+
+        public static void bone(PoseStack stack, Object bone) {
+            Scope scope = ACTIVE.get();
+            if (scope != null && scope.draw != null) scope.draw.apply(stack, bone);
+        }
+    }
 
     private static final Map<Object, GeoRig> CACHE = new MapMaker().weakKeys().makeMap();
     private final Set<Object> roots = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -29,7 +51,7 @@ public final class GeoRig {
     private static GeoRig discover(Object model) {
         GeoRig rig = new GeoRig();
         try {
-            Collections.addAll(rig.roots, (Object[])read(model, "topLevelBones"));
+            rig.roots.addAll((List<?>)model);
             for (Object root : rig.roots) rig.scan(root);
             rig.finish();
         } catch (ReflectiveOperationException | ClassCastException ignored) {
@@ -40,15 +62,15 @@ public final class GeoRig {
     }
 
     private void scan(Object bone) throws ReflectiveOperationException {
-        String name = (String)read(bone, "name");
+        String name = (String)read(bone, "getName");
         Role role = Recoil.role(name);
         String key = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
         if (key.matches("(left|right|front|back|rear|hind|upper|l|r)*(foot|leg|thigh)(left|right|front|back|rear|hind|l|r)*[0-9]*")) role = Role.LEG;
         if (key.matches("(left|right)secondarm")) role = Role.ARM;
         if (role == Role.TORSO) torso = true;
         if (role == Role.HEAD || role == Role.ARM || role == Role.LEG) {
-            Vector3f pivot = new Vector3f((float)read(bone, "pivotX"), (float)read(bone, "pivotY"),
-                    (float)read(bone, "pivotZ")).div(16);
+            Vector3f pivot = new Vector3f((float)read(bone, "getPivotX"), (float)read(bone, "getPivotY"),
+                    (float)read(bone, "getPivotZ")).div(16);
             joints.put(bone, new Joint(role, pivot));
             if (role == Role.LEG) {
                 hip.add(pivot);
@@ -56,7 +78,7 @@ public final class GeoRig {
             }
             return; // The entire limb inherits its upper joint, including paws and equipment.
         }
-        for (Object child : (Object[])read(bone, "children")) scan(child);
+        for (Object child : (List<?>)read(bone, "getChildBones")) scan(child);
     }
 
     private void finish() {

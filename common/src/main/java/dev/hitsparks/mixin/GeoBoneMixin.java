@@ -8,11 +8,10 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
-@Mixin(targets = "com.geckolib.util.RenderUtil", remap = false)
+@Mixin(targets = "software.bernie.geckolib.util.RenderUtil", remap = false)
 abstract class GeoBoneMixin {
-    @Inject(method = "prepMatrixForBoneAndUpdateListeners", at = @At("HEAD"))
-    private static void hitsparks$pose(PoseStack stack, @Coerce Object bone, @Coerce Object pass, CallbackInfo ci) {
-        if (pass instanceof GeoRig.Pass geo && geo.hitsparks$draw() != null)
-            geo.hitsparks$draw().apply(stack, bone);
+    @Inject(method = "translateMatrixToBone", at = @At("HEAD"))
+    private static void hitsparks$pose(PoseStack stack, @Coerce Object bone, CallbackInfo ci) {
+        GeoRig.Scope.bone(stack, bone);
     }
 }

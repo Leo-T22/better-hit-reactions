@@ -5,5 +5,5 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 
 @Pseudo
-@Mixin(targets = "com.geckolib.renderer.GeoEntityRenderer", remap = false)
+@Mixin(targets = "software.bernie.geckolib.renderer.GeoEntityRenderer", remap = false)
 abstract class GeoRendererMixin implements GeoRig.Renderer {}

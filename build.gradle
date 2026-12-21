@@ -3,14 +3,14 @@ subprojects {
     group = 'dev.hitsparks'
     version = rootProject.mod_version
     base.archivesName = "hitsparks-mc${rootProject.minecraft_version}-${project.name}"
-    java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+    java.toolchain.languageVersion = JavaLanguageVersion.of(21)
     sourceSets.main {
         java.srcDir rootProject.file('common/src/main/java')
         resources.srcDir rootProject.file('common/src/main/resources')
     }
     tasks.withType(JavaCompile).configureEach {
         options.encoding = 'UTF-8'
-        options.release = 25
+        options.release = 21
     }
     tasks.named('jar') { from(rootProject.file('LICENSE')) }
     processResources {

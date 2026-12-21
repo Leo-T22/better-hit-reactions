@@ -1,10 +1,8 @@
 package dev.hitsparks;
 
-import com.mojang.blaze3d.vertex.PoseStack;
 import java.lang.reflect.Modifier;
 import java.util.*;
 import net.minecraft.client.model.geom.ModelPart;
-import org.joml.Matrix4f;
 
 /** A pose-only mirror of Citadel's named boxes. No geometry or animations are copied. */
 public final class CitadelRig {
@@ -84,48 +82,5 @@ public final class CitadelRig {
         });
     }
 
-    private static final ThreadLocal<Draw> ACTIVE = new ThreadLocal<>();
-
-    public static Draw swap(Draw next) {
-        Draw previous = ACTIVE.get();
-        if (next != previous) ACTIVE.set(next);
-        return previous;
-    }
-
-    public Draw begin(Strike hit, float age, float yaw) {
-        return rig.articulated() ? new Draw(this, hit, age, yaw) : null;
-    }
-
-    public static void draw(Box box, PoseStack stack) {
-        Draw current = ACTIVE.get();
-        if (current == null) return;
-        if (current.offsets == null) current.sample();
-        Matrix4f offset = current.offsets.get(box);
-        if (offset != null) stack.mulPose(offset);
-    }
-
-    // The port draws its boxes while submitting vertices, including for custom
-    // renderers that skip vanilla's setupAnim. Sample on the first box draw.
-    public static final class Draw {
-        private final CitadelRig model;
-        private final Strike hit;
-        private final float age, yaw;
-        private Map<Box, Matrix4f> offsets;
-
-        private Draw(CitadelRig model, Strike hit, float age, float yaw) {
-            this.model = model;
-            this.hit = hit;
-            this.age = age;
-            this.yaw = yaw;
-        }
-
-        private void sample() {
-            model.sample();
-            offsets = new IdentityHashMap<>();
-            model.rig.pose(hit, age, yaw, (part, delta) -> {
-                delta.setTranslation(delta.m30() / 16, delta.m31() / 16, delta.m32() / 16);
-                offsets.put(model.boxes.get(part), delta);
-            });
-        }
-    }
+    Box box(ModelPart part) { return boxes.get(part); }
 }
