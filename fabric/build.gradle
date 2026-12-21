@@ -1,0 +1,11 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.20.2'
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+}

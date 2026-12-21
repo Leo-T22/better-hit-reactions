@@ -1,0 +1,20 @@
+modLoader="javafml"
+loaderVersion="[11,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="hitsparks"
+version="${mod_version}"
+logoFile="assets/hitsparks/icon.png"
+displayName="Better Hit Reactions"
+description="A simple client-side mod that makes mobs and players lean and recoil when hit."
+displayTest="IGNORE_ALL_VERSION"
+
+[[mixins]]
+config="hitsparks.mixins.json"
+
+[[dependencies.hitsparks]]
+modId="minecraft"
+type="required"
+versionRange="[26.2]"
+side="CLIENT"

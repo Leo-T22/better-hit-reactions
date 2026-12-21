@@ -1,0 +1,22 @@
+subprojects {
+    apply plugin: 'java'
+    group = 'dev.hitsparks'
+    version = rootProject.mod_version
+    base.archivesName = "hitsparks-mc${rootProject.minecraft_version}-${project.name}"
+    java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+    sourceSets.main {
+        java.srcDir rootProject.file('common/src/main/java')
+        resources.srcDir rootProject.file('common/src/main/resources')
+    }
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 25
+    }
+    tasks.named('jar') { from(rootProject.file('LICENSE')) }
+    processResources {
+        inputs.property 'mod_version', project.version
+        filesMatching(['fabric.mod.json', 'META-INF/neoforge.mods.toml']) {
+            expand(mod_version: project.version)
+        }
+    }
+}

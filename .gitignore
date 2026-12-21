@@ -1,0 +1,11 @@
+.gradle/
+.tools/
+build/
+dist/
+run/
+.idea/
+*.iml
+*.launch
+logs/
+/showcase/
+/Hit-Impact-*.zip

@@ -1,0 +1,13 @@
+plugins {
+    id 'net.neoforged.moddev' version '2.0.151'
+}
+
+neoForge {
+    version = project.neo_version
+    runs {
+        client { client() }
+    }
+    mods {
+        hitsparks { sourceSet(sourceSets.main) }
+    }
+}
